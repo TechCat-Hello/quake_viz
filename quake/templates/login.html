@@ -104,6 +104,17 @@
       font-size: 12px;
       color: #888;
     }
+    .login-error {
+      background-color: #fdecea;
+      border: 1px solid #f5c6cb;
+      color: #b3261e;
+      border-radius: 4px;
+      padding: 10px;
+      margin-bottom: 15px;
+      font-size: 0.9em;
+      text-align: left;
+      line-height: 1.5;
+    }
     .forgot-password {
       margin-top: 10px;
       font-size: 14px;
@@ -237,8 +248,15 @@
       検索履歴も自動保存されます。
     </div>
     <h1>ログイン</h1>
-    <form method="post">
+    {% if form.errors %}
+      <div class="login-error" role="alert">
+        {% for error in form.non_field_errors %}{{ error }}{% empty %}ユーザー名またはパスワードが正しくありません。{% endfor %}
+      </div>
+    {% endif %}
+    <form method="post" action="{% url 'login' %}">
       {% csrf_token %}
+      {# actionを固定したぶん、@login_requiredが付ける ?next= を自分で引き継ぐ #}
+      <input type="hidden" name="next" value="{{ next }}">
       <label for="username">ユーザー名:</label>
       <input type="text" name="username" id="username" required><br>
       <label for="password">パスワード:</label>

@@ -241,11 +241,6 @@ def safe_float(val, default=None):
         return default
 
 
-# ログインページ
-def login_view(request):
-    return render(request, 'login.html')
-
-
 # 新規登録ページ
 def signup_view(request):
     message = "このアプリでは新規登録はできません"

@@ -172,6 +172,42 @@ class DeleteHistoryViewTest(TestCase):
         self.assertFalse(History.objects.filter(id=self.history.id).exists())
 
 
+class LoginViewTest(TestCase):
+    def setUp(self):
+        User.objects.create_user(username='tester', password='pass12345')
+
+    def test_login_succeeds_and_redirects_to_mypage(self):
+        response = self.client.post(
+            '/login/', {'username': 'tester', 'password': 'pass12345'}
+        )
+
+        self.assertRedirects(response, '/mypage/')
+        self.assertIn('_auth_user_id', self.client.session)
+
+    def test_next_is_honoured_after_login(self):
+        response = self.client.post(
+            '/login/?next=/quake/mypage/',
+            {'username': 'tester', 'password': 'pass12345', 'next': '/quake/mypage/'},
+        )
+
+        self.assertRedirects(response, '/quake/mypage/')
+
+    def test_wrong_password_shows_an_error(self):
+        response = self.client.post(
+            '/login/', {'username': 'tester', 'password': 'wrong-password'}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['form'].errors)
+        self.assertContains(response, 'login-error')
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    # quake.urls は quakeapp/urls.py で2回includeされているため、
+    # そちらに login/ を置くとPOSTを処理しない /quake/login/ が生まれてしまう
+    def test_quake_login_is_not_routed(self):
+        self.assertEqual(self.client.get('/quake/login/').status_code, 404)
+
+
 class EarthquakeSearchFormTest(TestCase):
     def test_valid_data(self):
         form = EarthquakeSearchForm(data={
