@@ -675,13 +675,24 @@ class ExportMetadataTest(TestCase):
             with self.subTest(line=line):
                 self.assertTrue(line.startswith('#'), line)
 
+    def test_csv_comment_lines_contain_no_ascii_comma(self):
+        # コメント行は引用符で囲めない（'#' で始まらないと読み飛ばされない）ため、
+        # カンマが1つでも残るとExcelがそこで列を分ける。
+        # 「約5,782件」が A列「約5」/ B列「782件…」に割れていた
+        rows = build_export_meta(
+            'a,b', '2011', 3.0, 10.0, 1972,
+            {'total': 5782, 'shown': 2000, 'effective_min_magnitude': 4.7})
+        for line in build_csv_comment_lines(rows):
+            with self.subTest(line=line):
+                self.assertNotIn(',', line)
+
     def test_csv_comment_lines_carry_the_truncation_note(self):
         rows = build_export_meta(
             '全国', '2011', 3.0, 10.0, 1972,
             {'total': 5782, 'shown': 2000, 'effective_min_magnitude': 4.7})
         text = '\n'.join(build_csv_comment_lines(rows))
         self.assertIn('# ※ 全件ではありません: ', text)
-        self.assertIn('約5,782件', text)
+        self.assertIn('約5782件', text)
         self.assertIn('日本時間（JST）', text)
 
     def test_csv_comment_lines_have_no_note_when_everything_was_fetched(self):

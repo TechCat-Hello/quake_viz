@@ -233,12 +233,23 @@ def build_export_meta(prefecture, year, min_magnitude, max_magnitude,
     return rows
 
 
+def _csv_comment_safe(text):
+    """コメント行からASCIIカンマを取り除く。
+
+    コメント行は引用符で囲めない（'#' で始まらないと読み飛ばしてもらえない）ので、
+    カンマが1つでも残っているとExcelがそこで列を分けてしまう。
+    「約5,782件」が A列「約5」/ B列「782件…」のように割れていた。
+    桁区切りは削り、それ以外のカンマは全角の読点に置き換える。
+    """
+    text = re.sub(r'(?<=\d),(?=\d)', '', text)  # 桁区切り: 5,782 -> 5782
+    return text.replace(',', '、')               # 念のための保険
+
+
 def build_csv_comment_lines(meta_rows):
     """CSVの先頭に置くコメント行。build_export_meta() と同じ内容を使う。
 
     '#' で始まる行は pandas の comment='#' などが読み飛ばす慣例に従う。
-    値の区切りはカンマではなくコロンにしている。注意書きには「約5,782件」の
-    ようにカンマを含む数字が入るため、カンマ区切りだと列が崩れて見えるため。
+    ラベルと値の区切りはカンマではなくコロンにする。
     """
     lines = []
     for label, value in meta_rows:
@@ -248,7 +259,7 @@ def build_csv_comment_lines(meta_rows):
             lines.append('# %s: %s' % (label, value))
         else:
             lines.append('# %s' % label)
-    return lines
+    return [_csv_comment_safe(line) for line in lines]
 
 
 def save_search_history(user, year_int, min_magnitude, max_magnitude, prefecture):
