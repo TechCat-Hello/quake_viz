@@ -19,6 +19,7 @@ from .views import (
     RESULT_LIMIT,
     build_export_basename,
     build_export_meta,
+    build_csv_comment_lines,
     safe_float,
     safe_int,
 )
@@ -660,3 +661,29 @@ class ExportMetadataTest(TestCase):
         self.assertIn('2024', export['basename'])
         self.assertTrue(export['meta_rows'])
         self.assertContains(response, 'export-data')
+
+    def test_csv_comment_lines_all_start_with_a_hash(self):
+        # 1行でも '#' を落とすと、その行がデータとして読まれてCSVが壊れる
+        rows = build_export_meta(
+            '全国', '2011', 3.0, 10.0, 1972,
+            {'total': 5782, 'shown': 2000, 'effective_min_magnitude': 4.7})
+        lines = build_csv_comment_lines(rows)
+        self.assertTrue(lines)
+        for line in lines:
+            with self.subTest(line=line):
+                self.assertTrue(line.startswith('#'), line)
+
+    def test_csv_comment_lines_carry_the_truncation_note(self):
+        rows = build_export_meta(
+            '全国', '2011', 3.0, 10.0, 1972,
+            {'total': 5782, 'shown': 2000, 'effective_min_magnitude': 4.7})
+        text = '\n'.join(build_csv_comment_lines(rows))
+        self.assertIn('# ※ 全件ではありません: ', text)
+        self.assertIn('約5,782件', text)
+        self.assertIn('日本時間（JST）', text)
+
+    def test_csv_comment_lines_have_no_note_when_everything_was_fetched(self):
+        rows = build_export_meta('全国', '2020', 3.0, 10.0, 942, None)
+        text = '\n'.join(build_csv_comment_lines(rows))
+        self.assertNotIn('全件ではありません', text)
+        self.assertIn('# 対象年: 2020年', text)

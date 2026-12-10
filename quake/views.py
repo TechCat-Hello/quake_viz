@@ -233,6 +233,24 @@ def build_export_meta(prefecture, year, min_magnitude, max_magnitude,
     return rows
 
 
+def build_csv_comment_lines(meta_rows):
+    """CSVの先頭に置くコメント行。build_export_meta() と同じ内容を使う。
+
+    '#' で始まる行は pandas の comment='#' などが読み飛ばす慣例に従う。
+    値の区切りはカンマではなくコロンにしている。注意書きには「約5,782件」の
+    ようにカンマを含む数字が入るため、カンマ区切りだと列が崩れて見えるため。
+    """
+    lines = []
+    for label, value in meta_rows:
+        if not label and not value:
+            lines.append('#')
+        elif value:
+            lines.append('# %s: %s' % (label, value))
+        else:
+            lines.append('# %s' % label)
+    return lines
+
+
 def save_search_history(user, year_int, min_magnitude, max_magnitude, prefecture):
     """検索条件をHistoryモデルに保存する（直近1分以内の同一条件は重複保存しない）"""
     now = datetime.now(timezone.utc)
@@ -303,6 +321,17 @@ def earthquake_data_view(request):
     except EmptyPage:
         page_obj = paginator.page(paginator.num_pages)
 
+    # CSV/Excelダウンロード用。ファイル名・「検索条件」シート・CSVのコメント行は
+    # 文字列の組み立てをテストしやすいようサーバ側で作る。
+    meta_rows = build_export_meta(
+        prefecture, year, min_magnitude, max_magnitude, len(earthquakes), truncation)
+    export_data = {
+        'basename': build_export_basename(
+            prefecture, year, min_magnitude, max_magnitude, truncation),
+        'meta_rows': meta_rows,
+        'csv_comment_lines': build_csv_comment_lines(meta_rows),
+    }
+
     return render(request, 'quake/earthquake_data.html', {
         'all_earthquakes': earthquakes,  # 地図用に全データを渡す
         'page_obj': page_obj,  # テーブル用にページネーション済みデータ
@@ -314,13 +343,7 @@ def earthquake_data_view(request):
         'truncation': truncation,  # 取得上限で打ち切られたか（Noneなら全件取得できている）
         # CSV/Excelダウンロード用。ファイル名と「検索条件」シートの中身は
         # 文字列の組み立てをテストしやすいようサーバ側で作る。
-        'export': {
-            'basename': build_export_basename(
-                prefecture, year, min_magnitude, max_magnitude, truncation),
-            'meta_rows': build_export_meta(
-                prefecture, year, min_magnitude, max_magnitude,
-                len(earthquakes), truncation),
-        },
+        'export': export_data,
     })
 
 # マイページ

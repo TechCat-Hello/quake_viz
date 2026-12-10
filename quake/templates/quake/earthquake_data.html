@@ -188,7 +188,10 @@
     });
 
     function downloadCSV() {
-      let csv = "場所,マグニチュード,発生時刻（日本時間）,緯度,経度\n";
+      // 先頭に検索条件と注意書きを '#' 行で入れる。Excelでは上部にそのまま表示され、
+      // pandas等は comment="#" で読み飛ばせる
+      let csv = exportData.csv_comment_lines.join("\n") + "\n";
+      csv += "場所,マグニチュード,発生時刻（日本時間）,緯度,経度\n";
       allEarthquakes.forEach(eq => {
         csv += `"${eq.place}",${Number(eq.magnitude).toFixed(1)},"${eq.time}",${eq.latitude},${eq.longitude}\n`;
       });
