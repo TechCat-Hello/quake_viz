@@ -1,8 +1,11 @@
+import re
 from unittest.mock import patch, Mock
 
 import requests
 from django.contrib.auth.models import User
+from django.core import mail
 from django.test import TestCase
+from django.urls import reverse
 
 from .forms import EarthquakeSearchForm
 from .models import History
@@ -206,6 +209,39 @@ class LoginViewTest(TestCase):
     # そちらに login/ を置くとPOSTを処理しない /quake/login/ が生まれてしまう
     def test_quake_login_is_not_routed(self):
         self.assertEqual(self.client.get('/quake/login/').status_code, 404)
+
+
+# quake.urls は quakeapp/urls.py で 'quake/' と '' の両方にincludeされるため、
+# パスワードリセットをあちらに置くと /quake/... 側に二重定義ができてしまう
+class PasswordResetUrlTest(TestCase):
+    def test_pages_are_served_at_the_root(self):
+        for url in ('/password_reset/', '/password_reset/done/', '/reset/done/'):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_not_duplicated_under_quake(self):
+        for url in ('/quake/password_reset/', '/quake/password_reset/done/',
+                    '/quake/reset/done/'):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_reverse_targets_stay_at_the_root(self):
+        self.assertEqual(reverse('password_reset'), '/password_reset/')
+        self.assertEqual(reverse('password_reset_done'), '/password_reset/done/')
+        self.assertEqual(reverse('password_reset_complete'), '/reset/done/')
+
+    def test_reset_email_link_reaches_a_working_page(self):
+        User.objects.create_user(
+            username='resetter', password='pass12345', email='resetter@example.com'
+        )
+
+        response = self.client.post('/password_reset/', {'email': 'resetter@example.com'})
+
+        self.assertRedirects(response, '/password_reset/done/')
+        self.assertEqual(len(mail.outbox), 1)
+        path = re.search(r'/reset/\S+', mail.outbox[0].body).group(0)
+        self.assertFalse(path.startswith('/quake/'))
+        self.assertEqual(self.client.get(path, follow=True).status_code, 200)
 
 
 class EarthquakeSearchFormTest(TestCase):
