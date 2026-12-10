@@ -32,6 +32,8 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    # 打ち切り警告の件数に桁区切りを入れるため（intcommaフィルタ）
+    "django.contrib.humanize",
     'quake',
     'widget_tweaks',
     'quakeapp',

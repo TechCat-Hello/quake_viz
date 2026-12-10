@@ -8,9 +8,14 @@ from django.test import TestCase
 from django.urls import get_resolver, reverse
 
 from . import geo
-from .forms import EarthquakeSearchForm, PREFECTURE_CHOICES
+from .forms import (
+    EarthquakeSearchForm,
+    PREFECTURE_CHOICES,
+    DEFAULT_MIN_MAGNITUDE,
+    DEFAULT_MAX_MAGNITUDE,
+)
 from .models import History
-from .views import safe_float, safe_int
+from .views import RESULT_LIMIT, safe_float, safe_int
 
 
 def make_usgs_response(features):
@@ -321,6 +326,126 @@ class SafeConversionHelpersTest(TestCase):
         self.assertEqual(safe_float('n/a', default=1.0), 1.0)
         self.assertEqual(safe_float(None, default=5.0), 5.0)
 
+
+
+class ResultLimitTest(TestCase):
+    """取得上限2000件に達したときの挙動（quake/views.py）"""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='tester', password='pass12345')
+        self.client.login(username='tester', password='pass12345')
+
+    def _features(self, count, start_mag=9.0):
+        # マグニチュード順（大きい順）で届く状況を模す。時刻はあえて逆順にして、
+        # 表示時に時刻順へ並べ直されることを確認できるようにする
+        return [
+            make_feature('eq %d, Japan' % i,
+                         mag=round(start_mag - i * 0.001, 3),
+                         time_ms=1_600_000_000_000 + i * 86_400_000)
+            for i in range(count)
+        ]
+
+    @patch('quake.views.requests.get')
+    def test_results_are_shown_newest_first_even_though_api_orders_by_magnitude(self, mock_get):
+        mock_get.return_value = make_usgs_response(self._features(5))
+
+        response = self.client.get('/earthquake/', {'prefecture': '全国'})
+
+        times = [eq['time'] for eq in response.context['all_earthquakes']]
+        self.assertEqual(times, sorted(times, reverse=True))
+
+    @patch('quake.views.requests.get')
+    def test_api_is_asked_for_the_largest_events(self, mock_get):
+        # 時刻順だと上限に達したとき古い月が丸ごと欠落するため、
+        # マグニチュード順で取得して大きい地震を残す
+        mock_get.return_value = make_usgs_response([])
+
+        self.client.get('/earthquake/', {'prefecture': '全国'})
+
+        _, kwargs = mock_get.call_args
+        self.assertEqual(kwargs['params']['orderby'], 'magnitude')
+
+    @patch('quake.views.requests.get')
+    def test_no_warning_when_results_fit_under_the_limit(self, mock_get):
+        mock_get.return_value = make_usgs_response(self._features(10))
+
+        response = self.client.get('/earthquake/', {'prefecture': '全国'})
+
+        self.assertIsNone(response.context['truncation'])
+
+    @patch('quake.views.fetch_event_count')
+    @patch('quake.views.requests.get')
+    def test_no_warning_when_the_total_is_exactly_the_limit(self, mock_get, mock_count):
+        # ちょうど上限件数で一致しただけなら打ち切られていないので警告しない
+        mock_get.return_value = make_usgs_response(self._features(RESULT_LIMIT))
+        mock_count.return_value = RESULT_LIMIT
+
+        response = self.client.get('/earthquake/', {'prefecture': '全国'})
+
+        self.assertIsNone(response.context['truncation'])
+
+    @patch('quake.views.fetch_event_count')
+    @patch('quake.views.requests.get')
+    def test_warning_reports_the_total_and_the_effective_minimum(self, mock_get, mock_count):
+        mock_get.return_value = make_usgs_response(self._features(RESULT_LIMIT))
+        mock_count.return_value = 5771
+
+        response = self.client.get('/earthquake/', {'prefecture': '全国'})
+
+        truncation = response.context['truncation']
+        self.assertEqual(truncation['total'], 5771)
+        self.assertEqual(truncation['shown'], RESULT_LIMIT)
+        # 指定した最小マグニチュードではなく、実際に返ってきた中の最小値を伝える
+        self.assertEqual(truncation['effective_min_magnitude'],
+                         round(9.0 - (RESULT_LIMIT - 1) * 0.001, 3))
+        self.assertContains(response, '表示件数が上限に達しました')
+
+    @patch('quake.views.fetch_event_count')
+    @patch('quake.views.requests.get')
+    def test_warning_is_still_shown_when_the_count_request_fails(self, mock_get, mock_count):
+        # 総件数の問い合わせが失敗しても、打ち切られた事実は伝える
+        mock_get.return_value = make_usgs_response(self._features(RESULT_LIMIT))
+        mock_count.return_value = None
+
+        response = self.client.get('/earthquake/', {'prefecture': '全国'})
+
+        self.assertIsNotNone(response.context['truncation'])
+        self.assertIsNone(response.context['truncation']['total'])
+        self.assertContains(response, '表示件数が上限に達しました')
+
+    @patch('quake.views.requests.get')
+    def test_count_endpoint_is_not_called_when_under_the_limit(self, mock_get):
+        # 通常の検索で余分なリクエストを飛ばさないこと
+        mock_get.return_value = make_usgs_response(self._features(10))
+
+        with patch('quake.views.fetch_event_count') as mock_count:
+            self.client.get('/earthquake/', {'prefecture': '全国'})
+
+        mock_count.assert_not_called()
+
+
+class MagnitudeDefaultTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='tester', password='pass12345')
+        self.client.login(username='tester', password='pass12345')
+
+    @patch('quake.views.requests.get')
+    def test_default_range_includes_earthquakes_above_m7(self, mock_get):
+        # 上限7.0が初期値だと、M7超（2011年東北 M9.1、2024年能登 M7.5 など）が
+        # スライダーを動かさない限りひとつも表示されなかった
+        mock_get.return_value = make_usgs_response([])
+
+        self.client.get('/earthquake/')
+
+        _, kwargs = mock_get.call_args
+        self.assertEqual(kwargs['params']['minmagnitude'], DEFAULT_MIN_MAGNITUDE)
+        self.assertEqual(kwargs['params']['maxmagnitude'], DEFAULT_MAX_MAGNITUDE)
+        self.assertGreater(DEFAULT_MAX_MAGNITUDE, 7.0)
+
+    def test_form_and_view_share_the_same_defaults(self):
+        form = EarthquakeSearchForm()
+        self.assertEqual(form.fields['min_magnitude'].initial, DEFAULT_MIN_MAGNITUDE)
+        self.assertEqual(form.fields['max_magnitude'].initial, DEFAULT_MAX_MAGNITUDE)
 
 
 class GeoTest(TestCase):

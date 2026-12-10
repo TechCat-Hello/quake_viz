@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+{% load humanize %}<!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="utf-8" />
@@ -61,6 +61,18 @@
     {% elif not all_earthquakes %}
     <div class="alert alert-warning mt-4">
       該当する地震データが見つかりませんでした
+    </div>
+    {% endif %}
+
+    {% if truncation %}
+    {# 取得上限に達したとき。マグニチュードの大きい順に残しているので、
+       指定した最小マグニチュードより大きい地震しか表示されていない旨を明示する。 #}
+    <div class="alert alert-warning mt-4" role="alert">
+      <strong>表示件数が上限に達しました。</strong>
+      該当する地震が
+      {% if truncation.total %}約{{ truncation.total|intcomma }}件{% else %}多数{% endif %}
+      あるため、マグニチュードの大きい {{ truncation.shown|intcomma }} 件のみを表示しています{% if truncation.effective_min_magnitude %}（実際に表示されているのは<strong>M{{ truncation.effective_min_magnitude }}以上</strong>）{% endif %}。
+      対象年や都道府県を絞り込むと、指定した条件の全件を表示できます。
     </div>
     {% endif %}
 

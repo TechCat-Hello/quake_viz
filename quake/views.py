@@ -1,6 +1,11 @@
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
-from .forms import EarthquakeSearchForm, CustomUserCreationForm 
+from .forms import (
+    EarthquakeSearchForm,
+    CustomUserCreationForm,
+    DEFAULT_MIN_MAGNITUDE,
+    DEFAULT_MAX_MAGNITUDE,
+)
 from datetime import datetime, timedelta, timezone
 import requests
 from django.views.generic import TemplateView
@@ -14,18 +19,48 @@ from . import geo
 # 個々の都道府県の矩形は手入力せず、geo.search_bbox() が境界ポリゴンから計算する。
 JAPAN_BBOX = {'minlat': 20.0, 'maxlat': 46.0, 'minlon': 122.0, 'maxlon': 154.0}
 
+# 1回のリクエストでUSGSから取得する最大件数。
+RESULT_LIMIT = 2000
+
+USGS_QUERY_URL = 'https://earthquake.usgs.gov/fdsnws/event/1/query'
+# データ本体を返さず、条件に一致する総件数だけを返すエンドポイント。
+# 打ち切りが起きたときだけ呼ぶので、通常の検索では追加リクエストは発生しない。
+USGS_COUNT_URL = 'https://earthquake.usgs.gov/fdsnws/event/1/count'
+
+
+def fetch_event_count(params):
+    """条件に一致する地震の総件数。取得できなければ None。
+
+    打ち切り警告に「何件のうち何件を表示しているか」を出すためだけに使う。
+    ここが失敗しても検索そのものは成立するので、例外は呼び出し側へ伝えない。
+    """
+    try:
+        response = requests.get(USGS_COUNT_URL, params=params, timeout=10)
+        if response.status_code != 200:
+            return None
+        return response.json().get('count')
+    except (requests.exceptions.RequestException, ValueError):
+        return None
+
 
 def fetch_earthquakes(prefecture, year, min_magnitude, max_magnitude):
     """指定した都道府県・年・マグニチュード範囲の地震データをUSGS APIから取得する
 
-    戻り値は (地震データのリスト, APIエラーが発生したか) のタプル。
+    戻り値は (地震データのリスト, APIエラーが発生したか, 打ち切り情報) のタプル。
     「検索条件に合う地震が0件だった」のか「APIへの接続自体に失敗した」のかを
     呼び出し側（テンプレート）で区別できるようにするため、エラー有無を分けて返す。
 
     都道府県を指定した場合、APIに渡す矩形は境界ポリゴンの外接矩形（＋海域ぶんの
     余白）で、取得後に geo.prefecture_of() で1件ずつ属する県を判定する。
+
+    取得は RESULT_LIMIT 件が上限。上限に達した場合は「マグニチュードの大きい順に
+    上限件数ぶん」が残る（orderby='magnitude'）。時刻順だと上限に達したときに
+    古い月が丸ごと欠落し、2011年のような年では1〜3月——本震とその余震群——が
+    すべて消えていた。ただしマグニチュード順にすると、今度は利用者が指定した
+    最小マグニチュードが黙って切り上がる（2011年の例では M3.0 指定に対して
+    実際には M4.7 以上しか返らない）ので、打ち切りが起きたことを呼び出し側に
+    返して画面に明示する。
     """
-    url = 'https://earthquake.usgs.gov/fdsnws/event/1/query'
 
     # 都道府県の矩形は境界ポリゴンから計算する（手入力の座標表は持たない）
     bbox = geo.search_bbox(prefecture)
@@ -38,12 +73,14 @@ def fetch_earthquakes(prefecture, year, min_magnitude, max_magnitude):
 
     params = {
         'format': 'geojson',
-        'limit': 2000,
+        'limit': RESULT_LIMIT,
         'minlatitude': coords['minlat'],
         'maxlatitude': coords['maxlat'],
         'minlongitude': coords['minlon'],
         'maxlongitude': coords['maxlon'],
-        'orderby': 'time',
+        # 上限で打ち切られるときに大きい地震が残るようにする。
+        # 表示順は取得後に時刻順へ並べ直すので、画面の並びは変わらない。
+        'orderby': 'magnitude',
         'starttime': f'{year}-01-01',
         'endtime': f'{year}-12-31',
         'minmagnitude': float(min_magnitude),
@@ -52,7 +89,7 @@ def fetch_earthquakes(prefecture, year, min_magnitude, max_magnitude):
 
     api_error = False
     try:
-        response = requests.get(url, params=params, timeout=10)
+        response = requests.get(USGS_QUERY_URL, params=params, timeout=10)
         if response.status_code == 200:
             data = response.json()
         else:
@@ -88,7 +125,30 @@ def fetch_earthquakes(prefecture, year, min_magnitude, max_magnitude):
                 'longitude': point[0],
                 'latitude': point[1],
             })
-    return earthquakes, api_error
+
+    # APIからはマグニチュードの大きい順で届くので、表示用に時刻の新しい順へ戻す。
+    # 'time' は 'YYYY-MM-DD HH:MM:SS' 形式なので文字列の大小＝時刻の前後になる。
+    earthquakes.sort(key=lambda earthquake: earthquake['time'], reverse=True)
+
+    truncation = None
+    if data and len(data['features']) >= RESULT_LIMIT:
+        # 上限件数ちょうどで一致した可能性もあるので、総件数を問い合わせて
+        # 本当に打ち切られたときだけ警告する（偶然ちょうど2000件なら出さない）。
+        count_params = {key: value for key, value in params.items()
+                        if key not in ('limit', 'orderby')}
+        total = fetch_event_count(count_params)
+        if total is None or total > RESULT_LIMIT:
+            # 返ってきた中で最小のマグニチュードが、実際に適用された下限になる
+            magnitudes = [feature['properties']['mag']
+                          for feature in data['features']
+                          if feature['properties']['mag'] is not None]
+            truncation = {
+                'total': total,
+                'shown': len(data['features']),
+                'effective_min_magnitude': min(magnitudes) if magnitudes else None,
+            }
+
+    return earthquakes, api_error, truncation
 
 
 def save_search_history(user, year_int, min_magnitude, max_magnitude, prefecture):
@@ -128,14 +188,17 @@ def save_search_history(user, year_int, min_magnitude, max_magnitude, prefecture
 def earthquake_data_view(request):
     # GETリクエストからパラメータ取得
     year = request.GET.get('year', default=2000)
-    min_magnitude = safe_float(request.GET.get('min_magnitude'), default=3)
-    max_magnitude = safe_float(request.GET.get('max_magnitude'), default=7)
+    min_magnitude = safe_float(request.GET.get('min_magnitude'),
+                               default=DEFAULT_MIN_MAGNITUDE)
+    max_magnitude = safe_float(request.GET.get('max_magnitude'),
+                               default=DEFAULT_MAX_MAGNITUDE)
     prefecture = request.GET.get('prefecture', '全国')
 
     # 履歴からの再表示かどうかの判定
     from_history = request.GET.get('from_history', 'false').lower() in ['1', 'true']
 
-    earthquakes, api_error = fetch_earthquakes(prefecture, year, min_magnitude, max_magnitude)
+    earthquakes, api_error, truncation = fetch_earthquakes(
+        prefecture, year, min_magnitude, max_magnitude)
 
     # --- 履歴をHistoryモデルに保存 ---
     user_searched = (
@@ -166,6 +229,7 @@ def earthquake_data_view(request):
         'max_magnitude': max_magnitude,
         'prefecture': prefecture,
         'api_error': api_error,  # USGS APIへの接続自体に失敗したか（0件と区別して表示するため）
+        'truncation': truncation,  # 取得上限で打ち切られたか（Noneなら全件取得できている）
     })
 
 # マイページ

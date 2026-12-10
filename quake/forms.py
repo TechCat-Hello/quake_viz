@@ -29,6 +29,15 @@ class CustomUserCreationForm(UserCreationForm):
         return user
 
 # ---- 地震検索フォーム ----
+
+# マグニチュードの初期値。フォームとビュー（パラメータ省略時の既定値）で
+# 同じ値を使うため、ここで一度だけ定義する。
+# 上限は10.0。以前は7.0で、M7超の地震（2011年東北地方太平洋沖 M9.1、
+# 2024年能登半島 M7.5 など25年間で34件）が初期状態ではひとつも表示されず、
+# しかも件数を抑える効果もほぼ無かった（2011年で5,776件→5,771件）。
+DEFAULT_MIN_MAGNITUDE = 3.0
+DEFAULT_MAX_MAGNITUDE = 10.0
+
 PREFECTURE_CHOICES = [
     ('全国', '全国'),
     ('北海道', '北海道'), ('青森県', '青森県'), ('岩手県', '岩手県'),
@@ -64,7 +73,7 @@ class EarthquakeSearchForm(forms.Form):
             'oninput': 'document.getElementById("min_mag_val").innerText = this.value;',
             'class': 'form-range mb-4'
         }),
-        initial=3.0
+        initial=DEFAULT_MIN_MAGNITUDE
     )
 
     max_magnitude = forms.FloatField(
@@ -77,7 +86,7 @@ class EarthquakeSearchForm(forms.Form):
             'oninput': 'document.getElementById("max_mag_val").innerText = this.value;',
             'class': 'form-range mb-4'
         }),
-        initial=7.0
+        initial=DEFAULT_MAX_MAGNITUDE
     )
 
     prefecture = forms.ChoiceField(
