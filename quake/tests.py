@@ -544,3 +544,47 @@ class GeoTest(TestCase):
                     if geo._point_in_rings(lon, lat, pref['rings'])
                 ]
                 self.assertLessEqual(len(owners), 1, owners)
+
+
+class JapanTimeTest(TestCase):
+    """時刻は日本時間で扱う（quake/views.py）"""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='tester', password='pass12345')
+        self.client.login(username='tester', password='pass12345')
+
+    @patch('quake.views.requests.get')
+    def test_event_times_are_converted_to_japan_time(self, mock_get):
+        # 東北地方太平洋沖地震は日本時間 2011-03-11 14:46:24（UTCでは05:46:24）。
+        # UTCのまま表示していたため9時間ずれており、気象庁やニュースの時刻と
+        # 突き合わせると必ず食い違っていた
+        mock_get.return_value = make_usgs_response([
+            make_feature('2011 Great Tohoku Earthquake, Japan',
+                         mag=9.1, time_ms=1_299_822_384_000)
+        ])
+
+        response = self.client.get('/earthquake/', {'prefecture': '全国', 'year': '2011'})
+
+        times = [eq['time'] for eq in response.context['all_earthquakes']]
+        self.assertEqual(times, ['2011-03-11 14:46:24'])
+
+    @patch('quake.views.requests.get')
+    def test_search_window_covers_the_japanese_calendar_year(self, mock_get):
+        # USGSはUTCで解釈するので、日本時間の1年ぶんにあたるUTCの範囲を渡す。
+        # 以前は 'YYYY-01-01'〜'YYYY-12-31' を渡していたため、9時間ずれたうえ
+        # endtimeがその日の00:00:00と解釈されて12月31日が丸ごと抜けていた
+        mock_get.return_value = make_usgs_response([])
+
+        self.client.get('/earthquake/', {'prefecture': '全国', 'year': '2020'})
+
+        _, kwargs = mock_get.call_args
+        self.assertEqual(kwargs['params']['starttime'], '2019-12-31T15:00:00')
+        self.assertEqual(kwargs['params']['endtime'], '2020-12-31T14:59:59')
+
+    @patch('quake.views.requests.get')
+    def test_invalid_year_is_an_error_and_does_not_call_the_api(self, mock_get):
+        response = self.client.get('/earthquake/', {'prefecture': '全国', 'year': 'abc'})
+
+        mock_get.assert_not_called()
+        self.assertTrue(response.context['api_error'])
+        self.assertEqual(response.context['all_earthquakes'], [])

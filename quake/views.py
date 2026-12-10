@@ -7,6 +7,7 @@ from .forms import (
     DEFAULT_MAX_MAGNITUDE,
 )
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import requests
 from django.views.generic import TemplateView
 from quake.models import History
@@ -21,6 +22,25 @@ JAPAN_BBOX = {'minlat': 20.0, 'maxlat': 46.0, 'minlon': 122.0, 'maxlon': 154.0}
 
 # 1回のリクエストでUSGSから取得する最大件数。
 RESULT_LIMIT = 2000
+
+# 日本の地震を日本語で見るアプリなので、時刻は日本時間で扱う。
+# USGS APIが返すのはUTCのエポックミリ秒なので、表示・出力時に変換する。
+# 以前はUTCのまま「発生時刻」として表示していたため、東北地方太平洋沖地震が
+# 14:46ではなく05:46と出ていた（9時間のずれ）。
+JST = ZoneInfo('Asia/Tokyo')
+
+
+def jst_year_window_utc(year):
+    """日本時間のその1年に対応する、UTCでの検索範囲 (starttime, endtime)。
+
+    USGSは時刻をUTCで解釈するため、'2020-01-01'〜'2020-12-31' と渡すと
+    日本時間の2020年とは9時間ずれる。さらに endtime に日付だけを渡すと
+    その日の00:00:00と解釈され、12月31日がまるごと抜け落ちていた。
+    """
+    start = datetime(year, 1, 1, 0, 0, 0, tzinfo=JST)
+    end = datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=JST) - timedelta(seconds=1)
+    return (start.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'),
+            end.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'))
 
 USGS_QUERY_URL = 'https://earthquake.usgs.gov/fdsnws/event/1/query'
 # データ本体を返さず、条件に一致する総件数だけを返すエンドポイント。
@@ -62,6 +82,13 @@ def fetch_earthquakes(prefecture, year, min_magnitude, max_magnitude):
     返して画面に明示する。
     """
 
+    # 検索範囲は日本時間のその1年。年が数値として解釈できない場合は
+    # USGSに不正な値を投げずに「取得失敗」として扱う。
+    year_int = safe_int(year)
+    if year_int is None or not 1900 <= year_int <= 2999:
+        return [], True, None
+    starttime, endtime = jst_year_window_utc(year_int)
+
     # 都道府県の矩形は境界ポリゴンから計算する（手入力の座標表は持たない）
     bbox = geo.search_bbox(prefecture)
     if bbox is None:
@@ -81,8 +108,8 @@ def fetch_earthquakes(prefecture, year, min_magnitude, max_magnitude):
         # 上限で打ち切られるときに大きい地震が残るようにする。
         # 表示順は取得後に時刻順へ並べ直すので、画面の並びは変わらない。
         'orderby': 'magnitude',
-        'starttime': f'{year}-01-01',
-        'endtime': f'{year}-12-31',
+        'starttime': starttime,
+        'endtime': endtime,
         'minmagnitude': float(min_magnitude),
         'maxmagnitude': float(max_magnitude),
     }
@@ -118,10 +145,12 @@ def fetch_earthquakes(prefecture, year, min_magnitude, max_magnitude):
             # 地震を除外するため 'Japan' を含むものだけに絞る。
             elif 'Japan' not in place:
                 continue
+            # USGSはUTCのエポックミリ秒を返すので、日本時間に直して表示する
+            occurred_at = datetime.fromtimestamp(props['time'] / 1000, tz=timezone.utc)
             earthquakes.append({
                 'place': place,
                 'magnitude': props['mag'],
-                'time': datetime.fromtimestamp(props['time'] / 1000, tz=timezone.utc).strftime('%Y-%m-%d %H:%M:%S'),
+                'time': occurred_at.astimezone(JST).strftime('%Y-%m-%d %H:%M:%S'),
                 'longitude': point[0],
                 'latitude': point[1],
             })

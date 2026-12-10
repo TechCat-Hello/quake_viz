@@ -90,7 +90,7 @@
           <tr>
             <th>場所</th>
             <th>マグニチュード</th>
-            <th>発生時刻</th>
+            <th>発生時刻（日本時間）</th>
             <th>緯度</th>
             <th>経度</th>
           </tr>
@@ -181,12 +181,12 @@
         .bindPopup(`
           <b>${eq.place}</b><br>
           マグニチュード: ${Number(eq.magnitude).toFixed(1)}<br>
-          発生時刻: ${eq.time}
+          発生時刻（日本時間）: ${eq.time}
         `);
     });
 
     function downloadCSV() {
-      let csv = "場所,マグニチュード,発生時刻,緯度,経度\n";
+      let csv = "場所,マグニチュード,発生時刻（日本時間）,緯度,経度\n";
       allEarthquakes.forEach(eq => {
         csv += `"${eq.place}",${Number(eq.magnitude).toFixed(1)},"${eq.time}",${eq.latitude},${eq.longitude}\n`;
       });
@@ -204,12 +204,30 @@
     function downloadExcel() {
       const worksheetData = allEarthquakes.map(eq => ({
         場所: eq.place,
-        マグニチュード: Number(eq.magnitude).toFixed(1),
-        発生時刻: eq.time,
+        マグニチュード: Number(eq.magnitude),
+        '発生時刻（日本時間）': eq.time,
         緯度: eq.latitude,
         経度: eq.longitude
       }));
       const worksheet = XLSX.utils.json_to_sheet(worksheetData);
+
+      // 既定の列幅（約8文字）では日時が "2011-12-3" のように切れて読めないので指定する
+      worksheet["!cols"] = [
+        { wch: 38 },  // 場所
+        { wch: 14 },  // マグニチュード
+        { wch: 21 },  // 発生時刻（日本時間）
+        { wch: 10 },  // 緯度
+        { wch: 10 },  // 経度
+      ];
+
+      // マグニチュードは数値セルのまま「5.0」と1桁表示にする。
+      // toFixed() で文字列にするとExcel側で並べ替えや平均ができなくなる
+      const lastRow = worksheetData.length + 1;  // +1 は見出し行
+      for (let row = 2; row <= lastRow; row++) {
+        const cell = worksheet["B" + row];
+        if (cell) { cell.z = "0.0"; }
+      }
+
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "地震データ");
       XLSX.writeFile(workbook, "earthquake_data.xlsx");
