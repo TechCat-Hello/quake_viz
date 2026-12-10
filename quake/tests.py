@@ -15,7 +15,13 @@ from .forms import (
     DEFAULT_MAX_MAGNITUDE,
 )
 from .models import History
-from .views import RESULT_LIMIT, safe_float, safe_int
+from .views import (
+    RESULT_LIMIT,
+    build_export_basename,
+    build_export_meta,
+    safe_float,
+    safe_int,
+)
 
 
 def make_usgs_response(features):
@@ -588,3 +594,69 @@ class JapanTimeTest(TestCase):
         mock_get.assert_not_called()
         self.assertTrue(response.context['api_error'])
         self.assertEqual(response.context['all_earthquakes'], [])
+
+
+class ExportMetadataTest(TestCase):
+    """ダウンロードファイルの名前と「検索条件」シート（quake/views.py）"""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='tester', password='pass12345')
+        self.client.login(username='tester', password='pass12345')
+
+    def test_basename_contains_the_search_conditions(self):
+        # 条件を変えて出力したファイルが全て同じ名前になると区別がつかない
+        name = build_export_basename('石川県', '2024', 3.0, 10.0, None)
+        self.assertEqual(name, 'earthquake_data_石川県_2024_M3.0-10.0')
+
+    def test_basename_marks_a_truncated_export(self):
+        name = build_export_basename(
+            '全国', '2011', 3.0, 10.0,
+            {'total': 5776, 'shown': 2000, 'effective_min_magnitude': 4.7})
+        self.assertTrue(name.endswith('_上限2000件'), name)
+
+    def test_basename_strips_characters_that_are_unsafe_in_a_filename(self):
+        # prefecture は choices で検証されないGETパラメータなので、
+        # パス区切りや引用符がそのままファイル名に出ないようにする
+        name = build_export_basename(
+            '../../etc/passwd"x', '2024', 3.0, 10.0, None)
+        self.assertNotIn('/', name)
+        self.assertNotIn('"', name)
+        self.assertNotIn('..', name)
+
+    def test_basename_survives_an_empty_prefecture(self):
+        name = build_export_basename('', '2024', 3.0, 10.0, None)
+        self.assertEqual(name, 'earthquake_data_all_2024_M3.0-10.0')
+
+    def test_meta_records_the_timezone_and_the_source(self):
+        # ファイル単体で見たときに時刻の基準と出典が分かるようにする
+        rows = dict(build_export_meta('全国', '2020', 3.0, 10.0, 942, None))
+        self.assertEqual(rows['時刻の基準'], '日本時間（JST）')
+        self.assertIn('USGS', rows['データ出典'])
+        self.assertEqual(rows['出力件数'], '942件')
+
+    def test_meta_has_no_truncation_note_when_everything_was_fetched(self):
+        labels = [label for label, _ in build_export_meta(
+            '全国', '2020', 3.0, 10.0, 942, None)]
+        self.assertNotIn('※ 全件ではありません', labels)
+
+    def test_meta_warns_when_the_export_is_not_complete(self):
+        rows = dict(build_export_meta(
+            '全国', '2011', 3.0, 10.0, 1972,
+            {'total': 5776, 'shown': 2000, 'effective_min_magnitude': 4.7}))
+        note = rows['※ 全件ではありません']
+        self.assertIn('約5,776件', note)
+        self.assertIn('2,000件', note)
+        self.assertIn('M4.7 以上', note)
+
+    @patch('quake.views.requests.get')
+    def test_page_passes_the_export_data_to_the_template(self, mock_get):
+        mock_get.return_value = make_usgs_response([])
+
+        response = self.client.get('/earthquake/',
+                                   {'prefecture': '石川県', 'year': '2024'})
+
+        export = response.context['export']
+        self.assertIn('石川県', export['basename'])
+        self.assertIn('2024', export['basename'])
+        self.assertTrue(export['meta_rows'])
+        self.assertContains(response, 'export-data')

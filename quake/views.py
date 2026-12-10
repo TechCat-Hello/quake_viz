@@ -8,6 +8,7 @@ from .forms import (
 )
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+import re
 import requests
 from django.views.generic import TemplateView
 from quake.models import History
@@ -180,6 +181,58 @@ def fetch_earthquakes(prefecture, year, min_magnitude, max_magnitude):
     return earthquakes, api_error, truncation
 
 
+# ファイル名に使ってよい文字。prefecture はGETパラメータをそのまま受けており
+# 検証済みの値とは限らないので、記号類（パス区切り・引用符など）は落とす。
+# ピリオドも許可しない。パス区切りを消すだけでは '../../' が '....' として残り、
+# 拡張子の区切りとも紛らわしくなるため（都道府県名や年に '.' は現れない）。
+_FILENAME_SAFE = re.compile(r'[^\w぀-ヿ一-鿿-]+')
+
+
+def build_export_basename(prefecture, year, min_magnitude, max_magnitude, truncation):
+    """ダウンロードするファイル名（拡張子なし）。
+
+    検索条件を含めないと、条件を変えて出力したファイルが全て同じ名前になり
+    区別できなくなる。打ち切りが起きたときはその旨も名前に残す。
+    """
+    parts = ['earthquake_data',
+             _FILENAME_SAFE.sub('', str(prefecture))[:20] or 'all',
+             _FILENAME_SAFE.sub('', str(year))[:8],
+             'M%s-%s' % (min_magnitude, max_magnitude)]
+    if truncation:
+        parts.append('上限%d件' % truncation['shown'])
+    return '_'.join(parts)
+
+
+def build_export_meta(prefecture, year, min_magnitude, max_magnitude,
+                      shown_count, truncation):
+    """Excelの「検索条件」シートに書き出す内容。
+
+    ファイル単体で見たときに、何の条件で取得したデータなのか、時刻が何時基準か、
+    全件なのか打ち切られているのかが分かるようにする。
+    """
+    rows = [
+        ['検索条件', ''],
+        ['対象年', '%s年' % year],
+        ['都道府県', prefecture],
+        ['マグニチュード', '%s 〜 %s' % (min_magnitude, max_magnitude)],
+        ['出力件数', '%d件' % shown_count],
+        ['', ''],
+        ['時刻の基準', '日本時間（JST）'],
+        ['データ出典', 'USGS Earthquake Catalog API'],
+    ]
+    if truncation:
+        total = ('約%s件' % f"{truncation['total']:,}"
+                 if truncation['total'] else '多数')
+        note = ('該当する地震が%sあるため、マグニチュードの大きい%s件のみが'
+                '含まれています。' % (total, f"{truncation['shown']:,}"))
+        if truncation['effective_min_magnitude']:
+            note += ('実際に含まれるのは M%s 以上です。'
+                     % truncation['effective_min_magnitude'])
+        note += '対象年や都道府県を絞り込むと全件を出力できます。'
+        rows.extend([['', ''], ['※ 全件ではありません', note]])
+    return rows
+
+
 def save_search_history(user, year_int, min_magnitude, max_magnitude, prefecture):
     """検索条件をHistoryモデルに保存する（直近1分以内の同一条件は重複保存しない）"""
     now = datetime.now(timezone.utc)
@@ -259,6 +312,15 @@ def earthquake_data_view(request):
         'prefecture': prefecture,
         'api_error': api_error,  # USGS APIへの接続自体に失敗したか（0件と区別して表示するため）
         'truncation': truncation,  # 取得上限で打ち切られたか（Noneなら全件取得できている）
+        # CSV/Excelダウンロード用。ファイル名と「検索条件」シートの中身は
+        # 文字列の組み立てをテストしやすいようサーバ側で作る。
+        'export': {
+            'basename': build_export_basename(
+                prefecture, year, min_magnitude, max_magnitude, truncation),
+            'meta_rows': build_export_meta(
+                prefecture, year, min_magnitude, max_magnitude,
+                len(earthquakes), truncation),
+        },
     })
 
 # マイページ
