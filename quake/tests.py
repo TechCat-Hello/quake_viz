@@ -5,7 +5,7 @@ import requests
 from django.contrib.auth.models import User
 from django.core import mail
 from django.test import TestCase
-from django.urls import reverse
+from django.urls import get_resolver, reverse
 
 from .forms import EarthquakeSearchForm
 from .models import History
@@ -189,11 +189,11 @@ class LoginViewTest(TestCase):
 
     def test_next_is_honoured_after_login(self):
         response = self.client.post(
-            '/login/?next=/quake/mypage/',
-            {'username': 'tester', 'password': 'pass12345', 'next': '/quake/mypage/'},
+            '/login/?next=/search/',
+            {'username': 'tester', 'password': 'pass12345', 'next': '/search/'},
         )
 
-        self.assertRedirects(response, '/quake/mypage/')
+        self.assertRedirects(response, '/search/')
 
     def test_wrong_password_shows_an_error(self):
         response = self.client.post(
@@ -205,25 +205,12 @@ class LoginViewTest(TestCase):
         self.assertContains(response, 'login-error')
         self.assertNotIn('_auth_user_id', self.client.session)
 
-    # quake.urls は quakeapp/urls.py で2回includeされているため、
-    # そちらに login/ を置くとPOSTを処理しない /quake/login/ が生まれてしまう
-    def test_quake_login_is_not_routed(self):
-        self.assertEqual(self.client.get('/quake/login/').status_code, 404)
 
-
-# quake.urls は quakeapp/urls.py で 'quake/' と '' の両方にincludeされるため、
-# パスワードリセットをあちらに置くと /quake/... 側に二重定義ができてしまう
 class PasswordResetUrlTest(TestCase):
     def test_pages_are_served_at_the_root(self):
         for url in ('/password_reset/', '/password_reset/done/', '/reset/done/'):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url).status_code, 200)
-
-    def test_not_duplicated_under_quake(self):
-        for url in ('/quake/password_reset/', '/quake/password_reset/done/',
-                    '/quake/reset/done/'):
-            with self.subTest(url=url):
-                self.assertEqual(self.client.get(url).status_code, 404)
 
     def test_reverse_targets_stay_at_the_root(self):
         self.assertEqual(reverse('password_reset'), '/password_reset/')
@@ -242,6 +229,35 @@ class PasswordResetUrlTest(TestCase):
         path = re.search(r'/reset/\S+', mail.outbox[0].body).group(0)
         self.assertFalse(path.startswith('/quake/'))
         self.assertEqual(self.client.get(path, follow=True).status_code, 200)
+
+
+# quake.urls を 'quake/' と '' の両方にincludeしていた名残で、以前は同じビューが
+# /quake/xxx と /xxx の2つのパスから見えていた。名前の重複がゼロである限り、
+# 二重includeも1つの名前への複数パス割り当ても起きていない。
+class UrlConfTest(TestCase):
+    def test_no_url_name_is_registered_more_than_once(self):
+        duplicated = {
+            name: len(matches)
+            for name, matches in get_resolver().reverse_dict.lists()
+            if isinstance(name, str) and len(matches) > 1
+        }
+
+        self.assertEqual(duplicated, {})
+
+    def test_app_pages_are_served_only_at_the_root(self):
+        for url in ('/quake/earthquake/', '/quake/mypage/', '/quake/search/',
+                    '/quake/signup/', '/quake/login/', '/quake/password_reset/'):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_earthquake_data_has_a_single_path(self):
+        self.assertEqual(reverse('earthquake_data'), '/earthquake/')
+        self.assertEqual(self.client.get('/data/').status_code, 404)
+
+    def test_root_redirects_to_the_earthquake_page(self):
+        self.assertRedirects(
+            self.client.get('/'), '/earthquake/', target_status_code=302
+        )
 
 
 class EarthquakeSearchFormTest(TestCase):

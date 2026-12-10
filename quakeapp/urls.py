@@ -5,11 +5,9 @@ from django.contrib.auth import views as auth_views
 
 urlpatterns = [
     path('admin/', admin.site.urls),
-    path('', lambda request: redirect('quake/earthquake/')),
-    path('quake/', include('quake.urls')),
+    path('', lambda request: redirect('earthquake_data')),
 
-    # 認証まわりはここに集約する。quake.urls は 'quake/' と '' の両方に
-    # includeされるため、あちらに置くと /quake/xxx と /xxx の二重定義になる。
+    # 認証まわりはここに集約する。アプリ本体のルートは quake.urls 側。
     # テンプレートは quakeapp/templates/registration/ の既定名を使う。
     path('login/', auth_views.LoginView.as_view(template_name='login.html'), name='login'),
     path('logout/', auth_views.LogoutView.as_view(next_page='/login/'), name='logout'),
