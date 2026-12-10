@@ -7,9 +7,10 @@ from django.core import mail
 from django.test import TestCase
 from django.urls import get_resolver, reverse
 
-from .forms import EarthquakeSearchForm
+from . import geo
+from .forms import EarthquakeSearchForm, PREFECTURE_CHOICES
 from .models import History
-from .views import PREFECTURE_COORDINATES, safe_float, safe_int
+from .views import safe_float, safe_int
 
 
 def make_usgs_response(features):
@@ -44,13 +45,30 @@ class EarthquakeDataViewTest(TestCase):
 
         self.client.get('/earthquake/', {'prefecture': '東京都'})
 
-        expected = PREFECTURE_COORDINATES['東京都']
+        expected = geo.search_bbox('東京都')
         _, kwargs = mock_get.call_args
         params = kwargs['params']
-        self.assertEqual(params['minlatitude'], expected['minlat'])
-        self.assertEqual(params['maxlatitude'], expected['maxlat'])
-        self.assertEqual(params['minlongitude'], expected['minlon'])
-        self.assertEqual(params['maxlongitude'], expected['maxlon'])
+        self.assertEqual(params['minlatitude'], expected[0])
+        self.assertEqual(params['maxlatitude'], expected[1])
+        self.assertEqual(params['minlongitude'], expected[2])
+        self.assertEqual(params['maxlongitude'], expected[3])
+
+    @patch('quake.views.requests.get')
+    def test_results_outside_the_prefecture_are_dropped(self, mock_get):
+        # APIに渡す矩形はポリゴンの外接矩形なので、矩形には入るが県には属さない
+        # 地震が返ってくる。茨城県龍ケ崎あたりの点は千葉県の矩形の中にあり、
+        # 利根川をはさんで両県の境界から等距離（11.1km）なので、
+        # 距離バッファだけの実装では千葉県に混ざりうる
+        mock_get.return_value = make_usgs_response([
+            make_feature('Chiba inland', lon=140.12, lat=35.60),
+            make_feature('Ryugasaki, Japan', lon=140.06, lat=35.99),
+        ])
+
+        response = self.client.get('/earthquake/', {'prefecture': '千葉県'})
+
+        places = [eq['place'] for eq in response.context['all_earthquakes']]
+        self.assertIn('Chiba inland', places)
+        self.assertNotIn('Ryugasaki, Japan', places)
 
     @patch('quake.views.requests.get')
     def test_usgs_request_failure_does_not_crash_the_page(self, mock_get):
@@ -92,7 +110,7 @@ class EarthquakeDataViewTest(TestCase):
 
     @patch('quake.views.requests.get')
     def test_specific_prefecture_does_not_filter_by_place_text(self, mock_get):
-        # 都道府県を指定した場合、APIへ渡すbboxで既に絞り込み済みのため
+        # 都道府県を指定した場合の絞り込みは震源の座標で行うため、
         # place文字列に「Japan」が含まれない結果でも除外されないことを確認する
         features = [make_feature('Near Tokyo Bay')]
         mock_get.return_value = make_usgs_response(features)
@@ -303,3 +321,101 @@ class SafeConversionHelpersTest(TestCase):
         self.assertEqual(safe_float('n/a', default=1.0), 1.0)
         self.assertEqual(safe_float(None, default=5.0), 5.0)
 
+
+
+class GeoTest(TestCase):
+    """境界ポリゴンによる都道府県判定（quake/geo.py）"""
+
+    def test_every_prefecture_choice_has_polygon_data(self):
+        # フォームの選択肢とデータのキーがずれると、その県だけ
+        # 「全国」の矩形で検索されて静かに壊れるため揃っていることを確認する
+        choices = {value for value, _ in PREFECTURE_CHOICES} - {'全国'}
+        self.assertEqual(choices, set(geo.load_prefectures()))
+
+    def test_inland_points_resolve_to_their_own_prefecture(self):
+        # 各県庁所在地。鹿児島県庁は10m解像度の海岸線では0.3km沖に出るため、
+        # 海上判定で拾えること（＝バッファが効いていること）も兼ねて含める
+        for name, lon, lat in [
+            ('東京都', 139.6917, 35.6895),
+            ('大阪府', 135.5203, 34.6863),
+            ('北海道', 141.3469, 43.0642),
+            ('沖縄県', 127.6809, 26.2124),
+            ('鹿児島県', 130.5581, 31.5602),
+        ]:
+            with self.subTest(name=name):
+                self.assertEqual(geo.prefecture_of(lon, lat), name)
+
+    def test_osaka_hokubu_earthquake_is_inside_osaka(self):
+        # 2018年大阪府北部地震。旧実装の手入力矩形（lat 34.6-34.8 /
+        # lon 135.4-135.6）には入らず、どの県でも拾えなかった震源
+        self.assertEqual(geo.prefecture_of(135.64, 34.82), '大阪府')
+
+    def test_offshore_points_belong_to_the_nearest_prefecture(self):
+        # 千葉県東方沖。陸地のどの県にも入らないが千葉県として扱う
+        self.assertEqual(geo.prefecture_of(140.85, 35.55), '千葉県')
+
+    def test_inland_points_belong_to_their_prefecture_at_any_distance(self):
+        # 北海道の内陸（富良野あたり）は道境から107kmあり、海域マージン30kmの
+        # はるか外側。陸上判定を省いて距離だけで決める実装にすると、この点は
+        # どの県にも属さない扱いになり、内陸の地震が丸ごと結果から消える
+        lon, lat = 142.776, 43.401
+        self.assertGreater(
+            geo._distance_to_rings_km(lon, lat, geo.load_prefectures()['北海道']['rings']),
+            geo.COASTAL_MARGIN_KM,
+        )
+        self.assertEqual(geo.prefecture_of(lon, lat), '北海道')
+
+    def test_far_offshore_points_belong_to_no_prefecture(self):
+        # 日本海溝のはるか沖。どの県の「沖」でもない
+        self.assertIsNone(geo.prefecture_of(144.5, 38.0))
+
+    def test_search_bbox_covers_the_polygon_plus_the_coastal_margin(self):
+        minlat, maxlat, minlon, maxlon = geo.search_bbox('千葉県')
+        plat, pmaxlat, plon, pmaxlon = geo.load_prefectures()['千葉県']['bbox']
+        self.assertLess(minlat, plat)
+        self.assertGreater(maxlat, pmaxlat)
+        self.assertLess(minlon, plon)
+        self.assertGreater(maxlon, pmaxlon)
+
+    def test_search_bbox_is_none_for_zenkoku(self):
+        self.assertIsNone(geo.search_bbox('全国'))
+        self.assertIsNone(geo.search_bbox('架空県'))
+
+    def test_amami_islands_belong_to_kagoshima(self):
+        # Natural Earth 1:10m は奄美群島（鹿児島県）を沖縄県として収録しているため、
+        # 同梱データ生成時にリングを鹿児島県へ移している。データを作り直したときに
+        # この補正が抜けても気づきにくいので固定しておく
+        for name, lon, lat in [
+            ('喜界島', 129.940, 28.320),
+            ('奄美大島', 129.494, 28.377),
+            ('徳之島', 128.950, 27.780),
+            ('沖永良部島', 128.600, 27.400),
+            ('与論島', 128.425, 27.044),
+        ]:
+            with self.subTest(island=name):
+                self.assertEqual(geo.prefecture_of(lon, lat), '鹿児島県')
+
+    def test_okinawa_keeps_its_own_northern_islands(self):
+        # 奄美の補正で巻き込んではいけない沖縄県の島。
+        # 硫黄鳥島は27.86Nで奄美の徳之島より北にあるが久米島町（沖縄県）
+        for name, lon, lat in [
+            ('硫黄鳥島', 128.237, 27.860),
+            ('伊平屋島', 127.974, 27.057),
+        ]:
+            with self.subTest(island=name):
+                self.assertEqual(geo.prefecture_of(lon, lat), '沖縄県')
+
+    def test_no_point_belongs_to_two_prefectures(self):
+        # ポリゴンが重なっていると同じ地震が2県で二重計上される
+        prefectures = geo.load_prefectures()
+        for name, lon, lat in [
+            ('東京', 139.6917, 35.6895), ('大阪', 135.5203, 34.6863),
+            ('名古屋', 136.9066, 35.1815), ('札幌', 141.3469, 43.0642),
+            ('那覇', 127.6809, 26.2124), ('奄美大島', 129.494, 28.377),
+        ]:
+            with self.subTest(place=name):
+                owners = [
+                    pref_name for pref_name, pref in prefectures.items()
+                    if geo._point_in_rings(lon, lat, pref['rings'])
+                ]
+                self.assertLessEqual(len(owners), 1, owners)
