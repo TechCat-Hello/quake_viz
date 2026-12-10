@@ -1,7 +1,9 @@
 import re
+from pathlib import Path
 from unittest.mock import patch, Mock
 
 import requests
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core import mail
 from django.test import TestCase
@@ -687,3 +689,18 @@ class ExportMetadataTest(TestCase):
         text = '\n'.join(build_csv_comment_lines(rows))
         self.assertNotIn('全件ではありません', text)
         self.assertIn('# 対象年: 2020年', text)
+
+
+class TemplateCommentTest(TestCase):
+    def test_no_template_comment_spans_multiple_lines(self):
+        # Djangoの {# #} は1行コメント専用で、複数行に書くとコメントにならず
+        # そのままページに出力される。ソースを読んでも正しく見えるうえ、
+        # レンダリングするまで気づけないので全テンプレートを走査して防ぐ。
+        # 複数行書きたい場合は {% comment %}〜{% endcomment %} を使う。
+        offenders = []
+        for path in Path(settings.BASE_DIR).rglob('*.html'):
+            for number, line in enumerate(
+                    path.read_text(encoding='utf-8').splitlines(), start=1):
+                if '{#' in line and '#}' not in line.split('{#', 1)[1]:
+                    offenders.append('%s:%d  %s' % (path.name, number, line.strip()))
+        self.assertEqual(offenders, [])
