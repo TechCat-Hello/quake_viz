@@ -174,7 +174,11 @@ def fetch_earthquakes(prefecture, year, min_magnitude, max_magnitude):
                           if feature['properties']['mag'] is not None]
             truncation = {
                 'total': total,
-                'shown': len(data['features']),
+                # APIから取得した件数（＝上限）と、そこから範囲外を除いて実際に
+                # 残った件数は一致しない。両方持たないと注意書きの数字が
+                # 「出力件数」と食い違う（取得2000件 → 出力1972件 など）。
+                'fetched': len(data['features']),
+                'kept': len(earthquakes),
                 'effective_min_magnitude': min(magnitudes) if magnitudes else None,
             }
 
@@ -199,7 +203,7 @@ def build_export_basename(prefecture, year, min_magnitude, max_magnitude, trunca
              _FILENAME_SAFE.sub('', str(year))[:8],
              'M%s-%s' % (min_magnitude, max_magnitude)]
     if truncation:
-        parts.append('上限%d件' % truncation['shown'])
+        parts.append('上限%d件' % truncation['fetched'])
     return '_'.join(parts)
 
 
@@ -223,8 +227,9 @@ def build_export_meta(prefecture, year, min_magnitude, max_magnitude,
     if truncation:
         total = ('約%s件' % f"{truncation['total']:,}"
                  if truncation['total'] else '多数')
-        note = ('該当する地震が%sあるため、マグニチュードの大きい%s件のみが'
-                '含まれています。' % (total, f"{truncation['shown']:,}"))
+        note = ('該当する地震が%sあるため、マグニチュードの大きい順に%s件まで'
+                '取得し、そのうち検索範囲内の%s件を出力しています。'
+                % (total, f"{truncation['fetched']:,}", f"{truncation['kept']:,}"))
         if truncation['effective_min_magnitude']:
             note += ('実際に含まれるのは M%s 以上です。'
                      % truncation['effective_min_magnitude'])

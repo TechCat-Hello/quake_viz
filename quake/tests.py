@@ -403,7 +403,7 @@ class ResultLimitTest(TestCase):
 
         truncation = response.context['truncation']
         self.assertEqual(truncation['total'], 5771)
-        self.assertEqual(truncation['shown'], RESULT_LIMIT)
+        self.assertEqual(truncation['fetched'], RESULT_LIMIT)
         # 指定した最小マグニチュードではなく、実際に返ってきた中の最小値を伝える
         self.assertEqual(truncation['effective_min_magnitude'],
                          round(9.0 - (RESULT_LIMIT - 1) * 0.001, 3))
@@ -614,7 +614,7 @@ class ExportMetadataTest(TestCase):
     def test_basename_marks_a_truncated_export(self):
         name = build_export_basename(
             '全国', '2011', 3.0, 10.0,
-            {'total': 5776, 'shown': 2000, 'effective_min_magnitude': 4.7})
+            {'total': 5776, 'fetched': 2000, 'kept': 1972, 'effective_min_magnitude': 4.7})
         self.assertTrue(name.endswith('_上限2000件'), name)
 
     def test_basename_strips_characters_that_are_unsafe_in_a_filename(self):
@@ -645,11 +645,16 @@ class ExportMetadataTest(TestCase):
     def test_meta_warns_when_the_export_is_not_complete(self):
         rows = dict(build_export_meta(
             '全国', '2011', 3.0, 10.0, 1972,
-            {'total': 5776, 'shown': 2000, 'effective_min_magnitude': 4.7}))
+            {'total': 5776, 'fetched': 2000, 'kept': 1972, 'effective_min_magnitude': 4.7}))
         note = rows['※ 全件ではありません']
         self.assertIn('約5,776件', note)
         self.assertIn('2,000件', note)
         self.assertIn('M4.7 以上', note)
+        # 注意書きが伝える件数は「出力件数」と一致していなければならない。
+        # 取得した2000件には範囲外（海外など）が混ざるので、そのまま書くと
+        # 「出力件数 1,972件」と「2,000件が含まれています」が矛盾する。
+        self.assertIn('1,972件', note)
+        self.assertEqual(rows['出力件数'], '1972件')
 
     @patch('quake.views.requests.get')
     def test_page_passes_the_export_data_to_the_template(self, mock_get):
@@ -668,7 +673,7 @@ class ExportMetadataTest(TestCase):
         # 1行でも '#' を落とすと、その行がデータとして読まれてCSVが壊れる
         rows = build_export_meta(
             '全国', '2011', 3.0, 10.0, 1972,
-            {'total': 5782, 'shown': 2000, 'effective_min_magnitude': 4.7})
+            {'total': 5782, 'fetched': 2000, 'kept': 1972, 'effective_min_magnitude': 4.7})
         lines = build_csv_comment_lines(rows)
         self.assertTrue(lines)
         for line in lines:
@@ -681,7 +686,7 @@ class ExportMetadataTest(TestCase):
         # 「約5,782件」が A列「約5」/ B列「782件…」に割れていた
         rows = build_export_meta(
             'a,b', '2011', 3.0, 10.0, 1972,
-            {'total': 5782, 'shown': 2000, 'effective_min_magnitude': 4.7})
+            {'total': 5782, 'fetched': 2000, 'kept': 1972, 'effective_min_magnitude': 4.7})
         for line in build_csv_comment_lines(rows):
             with self.subTest(line=line):
                 self.assertNotIn(',', line)
@@ -689,7 +694,7 @@ class ExportMetadataTest(TestCase):
     def test_csv_comment_lines_carry_the_truncation_note(self):
         rows = build_export_meta(
             '全国', '2011', 3.0, 10.0, 1972,
-            {'total': 5782, 'shown': 2000, 'effective_min_magnitude': 4.7})
+            {'total': 5782, 'fetched': 2000, 'kept': 1972, 'effective_min_magnitude': 4.7})
         text = '\n'.join(build_csv_comment_lines(rows))
         self.assertIn('# ※ 全件ではありません: ', text)
         self.assertIn('約5782件', text)
