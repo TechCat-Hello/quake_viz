@@ -2,7 +2,6 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from .forms import (
     EarthquakeSearchForm,
-    CustomUserCreationForm,
     DEFAULT_MIN_MAGNITUDE,
     DEFAULT_MAX_MAGNITUDE,
 )
@@ -395,20 +394,17 @@ def safe_float(val, default=None):
 
 # 新規登録ページ
 def signup_view(request):
+    """新規登録は無効化している。
+
+    ポートフォリオとして誰でもアクセスできる状態で公開しているため、
+    アカウントを作れないようにして閲覧用のデモユーザーのみに限定している。
+    POSTでも登録処理は行わず、案内だけを返す。
+    再開する場合は quake/forms.py の CustomUserCreationForm を使う。
+    """
     message = "このアプリでは新規登録はできません"
     return render(request, 'signup.html', {'message': message})
 
-    #新規登録を無効化
-    # if request.method == 'POST':
-    #     form = CustomUserCreationForm(request.POST)
-    #     if form.is_valid():
-    #         form.save()
-    #         return redirect('login')
-    # else:
-    #     form = CustomUserCreationForm()
-    # return render(request, 'signup.html', {'form': form})
 
-    
 @login_required
 def delete_history(request, history_id):
     history = get_object_or_404(History, id=history_id, user=request.user)

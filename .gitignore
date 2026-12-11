@@ -94,6 +94,7 @@ celerybeat.pid
 .venv
 env/
 venv/
+quake_viz_env/
 ENV/
 env.bak/
 venv.bak/
