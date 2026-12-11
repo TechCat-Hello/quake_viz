@@ -10,13 +10,32 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    # 本番（Render + Supabase）はPostgreSQLなので、CIも同じDBで実行する。
+    # SQLiteだけで通していると「SQLiteでは通るがPostgreSQLで落ちる」差分
+    # （日時の扱い、文字列比較、制約の厳しさなど）がCIをすり抜ける。
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: quake_ci
+        ports:
+          - 5432:5432
+        # 起動完了を待たずにテストを始めると接続エラーで落ちるため
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     env:
       SECRET_KEY: ci-test-secret-key
       # DEBUG=Falseにすると本番向けのSECURE_SSL_REDIRECT等が有効になり、
       # HTTPでアクセスするテストクライアントが全てHTTPSへの301リダイレクトを
       # 受け取ってしまい失敗するため、テスト実行時はTrueにする
       DEBUG: "True"
-      DATABASE_URL: sqlite:///db.sqlite3
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/quake_ci
 
     steps:
       - name: Checkout code

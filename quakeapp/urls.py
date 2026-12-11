@@ -2,9 +2,16 @@ from django.contrib import admin
 from django.urls import path, include
 from django.shortcuts import redirect
 from django.contrib.auth import views as auth_views
+from decouple import config
+
+# 管理画面のパスは環境変数で差し替えられるようにする。
+# 公開中のポートフォリオなので、既定の /admin/ のままだと
+# ログイン画面の所在が誰にでも分かる（Djangoに試行回数の制限は無い）。
+# ADMIN_URL を設定しなければ従来どおり 'admin/' なので、開発環境は影響を受けない。
+ADMIN_URL = config('ADMIN_URL', default='admin').strip('/') + '/'
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
+    path(ADMIN_URL, admin.site.urls),
     path('', lambda request: redirect('earthquake_data')),
 
     # 認証まわりはここに集約する。アプリ本体のルートは quake.urls 側。

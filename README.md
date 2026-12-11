@@ -39,7 +39,7 @@ https://quake-viz.onrender.com
 - **バックエンド**：Python 3.11 / Django 5.2
 - **フロントエンド**：HTML / CSS / Bootstrap 5 / JavaScript / Leaflet.js（地図）/ SheetJS（Excel出力）
 - **データベース**：PostgreSQL（本番）/ SQLite3（開発） ※ `dj-database-url` で `DATABASE_URL` から切り替え
-- **テスト / CI**：Django テストフレームワーク（68件）/ GitHub Actions で push・Pull Request 時に自動実行
+- **テスト / CI**：Django テストフレームワーク（68件）/ GitHub Actions で push・Pull Request 時に自動実行（本番と同じ PostgreSQL 上で実行）
 - **インフラ**：Render（デプロイ）/ Gunicorn / WhiteNoise
 - **外部API**：USGS Earthquake Catalog API
 
@@ -69,6 +69,7 @@ DEBUG=True  # 本番では必ず False にしてください
 SECRET_KEY=your-secret-key-here
 ALLOWED_HOSTS=127.0.0.1,localhost
 DATABASE_URL=sqlite:///db.sqlite3  # 開発用
+ADMIN_URL=admin  # 管理画面のパス。本番では推測されにくい値に変更
 
 # メール送信設定（本番環境で使用する場合）
 EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
@@ -137,7 +138,7 @@ http://127.0.0.1:8000/ にアクセス
 
 ### 設計・運用
 - **リアルタイム性の重視**：地震データを自前のDBに保存せず、検索のたびにUSGS Earthquake APIから直接取得する設計にした。データの二重管理を避けつつ、常に最新の地震情報を表示できる。
-- **セキュリティを考慮した公開範囲の制限**：ポートフォリオとして誰でもアクセスできる状態で公開するため、新規登録機能をあえて無効化し、閲覧用のデモアカウントのみでログインできるようにした。
+- **セキュリティを考慮した公開範囲の制限**：ポートフォリオとして誰でもアクセスできる状態で公開するため、新規登録機能をあえて無効化し、閲覧用のデモアカウントのみでログインできるようにした。管理画面のパスも環境変数 `ADMIN_URL` で差し替えられるようにし、既定の `/admin/` を本番でそのまま晒さないようにしている（Djangoにログイン試行回数の制限は無いため）。`manage.py check --deploy` は、HSTSプリロード（一度登録すると取り消しが難しいため意図的に未設定）を除いて指摘ゼロ。
 - **依存パッケージの継続的なアップデート**：GitHubのDependabotセキュリティアラートのメール通知をきっかけに、Django・requests・sqlparse等でCVEが報告されるたびにバージョンアップ対応を実施（コミット履歴参照）。
 - **回帰防止の仕組み化**：検索・履歴保存まわりの挙動と、上記のポリゴン判定・データ補正をテストコードで担保し、GitHub Actionsで push / PR 時に自動実行する体制を整備。
 
