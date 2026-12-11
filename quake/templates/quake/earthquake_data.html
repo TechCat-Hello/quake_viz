@@ -74,7 +74,7 @@
       <strong>表示件数が上限に達しました。</strong>
       該当する地震が
       {% if truncation.total %}約{{ truncation.total|intcomma }}件{% else %}多数{% endif %}
-      あるため、マグニチュードの大きい順に {{ truncation.fetched|intcomma }} 件まで取得し、そのうち検索範囲内の<strong>{{ truncation.kept|intcomma }}件</strong>を表示しています{% if truncation.effective_min_magnitude %}（実際に表示されているのは<strong>M{{ truncation.effective_min_magnitude }}以上</strong>）{% endif %}。
+      あるため、マグニチュードの大きい順に {{ truncation.fetched|intcomma }} 件まで取得し、そのうち検索範囲内の<strong>{{ truncation.kept|intcomma }}件</strong>を表示しています{% if truncation.effective_min_magnitude %}（実際に表示されているのは<strong>M{{ truncation.effective_min_magnitude|floatformat:1 }}以上</strong>）{% endif %}。
       対象年や都道府県を絞り込むと、指定した条件の全件を表示できます。
     </div>
     {% endif %}
@@ -106,7 +106,12 @@
           {% for eq in page_obj.object_list %}
           <tr>
             <td>{{ eq.place }}</td>
-            <td>{{ eq.magnitude }}</td>
+            {% comment %}
+              USGSはM5.0を整数の 5 で返すことがあり、素通しすると列の中で
+              「4.2 / 5 / 4.4」と桁が揃わない。地図のポップアップ・CSV・Excelは
+              いずれも小数1桁に揃えているので、ここも合わせる。
+            {% endcomment %}
+            <td>{{ eq.magnitude|floatformat:1 }}</td>
             <td>{{ eq.time }}</td>
             <td>{{ eq.latitude }}</td>
             <td>{{ eq.longitude }}</td>
