@@ -80,7 +80,10 @@
     {% endif %}
 
     <!-- 地図表示エリア -->
-    <div id="map" class="mb-4"></div>
+    <div id="map"></div>
+    <p class="text-muted small mt-1 mb-4">
+      地図のズームは <kbd>Ctrl</kbd> ＋ホイール、または左上の <kbd>+</kbd> / <kbd>−</kbd> ボタンで行えます。
+    </p>
 
     <!-- 全地震データをJSON形式で埋め込む -->
     {{ all_earthquakes|json_script:"all-earthquakes-data" }}
@@ -170,11 +173,26 @@
     const allEarthquakes = JSON.parse(document.getElementById('all-earthquakes-data').textContent);
     const exportData = JSON.parse(document.getElementById("export-data").textContent);
 
-    // ホイールズームは切る。地図は一覧の途中に置かれているので、有効のままだと
+    // ホイールズームは既定で切る。地図は一覧の途中に置かれているので、有効のままだと
     // ページを下へスクロールする途中でカーソルが地図に入った瞬間、スクロールが
     // 地図のズームに奪われて先へ進めなくなる。
-    // ズーム自体は左上の +/- ボタン・ダブルクリック・タッチのピンチで行える。
     const map = L.map('map', { scrollWheelZoom: false });
+
+    // ただし Ctrl（Macは Command）を押している間だけは有効にする。
+    // Leaflet標準のハンドラを付け外しするだけなので、delta の蓄積とデバウンスによる
+    // 滑らかなズームも、ブラウザのページ拡大の抑止（ハンドラ内の preventDefault）も
+    // Leaflet側の実装にそのまま任せられる。
+    const isZoomModifier = (event) => event.key === 'Control' || event.key === 'Meta';
+    document.addEventListener('keydown', (event) => {
+      if (isZoomModifier(event)) { map.scrollWheelZoom.enable(); }
+    });
+    document.addEventListener('keyup', (event) => {
+      if (isZoomModifier(event)) { map.scrollWheelZoom.disable(); }
+    });
+    // タブを離れている間にキーを放されると keyup が届かず有効のまま残るので、
+    // フォーカスを失った時点で必ず無効へ戻す。
+    window.addEventListener('blur', () => map.scrollWheelZoom.disable());
+
     const bounds = [[20.4, 122.5], [45.6, 147.0]];
     map.fitBounds(bounds);
 
