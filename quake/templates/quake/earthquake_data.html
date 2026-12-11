@@ -170,7 +170,11 @@
     const allEarthquakes = JSON.parse(document.getElementById('all-earthquakes-data').textContent);
     const exportData = JSON.parse(document.getElementById("export-data").textContent);
 
-    const map = L.map('map');
+    // ホイールズームは切る。地図は一覧の途中に置かれているので、有効のままだと
+    // ページを下へスクロールする途中でカーソルが地図に入った瞬間、スクロールが
+    // 地図のズームに奪われて先へ進めなくなる。
+    // ズーム自体は左上の +/- ボタン・ダブルクリック・タッチのピンチで行える。
+    const map = L.map('map', { scrollWheelZoom: false });
     const bounds = [[20.4, 122.5], [45.6, 147.0]];
     map.fitBounds(bounds);
 
